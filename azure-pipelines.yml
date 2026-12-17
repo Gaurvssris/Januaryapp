@@ -1,7 +1,3 @@
-
-
-
-
 trigger:
   branches:
     include:
@@ -53,7 +49,7 @@ stages:
           docker version
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Docker Engine is not running. Start Docker Desktop and select Linux containers mode."
+              throw "Docker Engine is not running."
           }
 
           docker info
@@ -67,7 +63,7 @@ stages:
           az acr login --name $(acrName)
 
           if ($LASTEXITCODE -ne 0) {
-              throw "ACR login failed. Check service connection permissions."
+              throw "ACR login failed."
           }
 
           Write-Host "========== BUILD DOCKER IMAGE =========="
@@ -135,18 +131,44 @@ stages:
               throw "Azure authentication failed."
           }
 
-          Write-Host "========== INSTALL KUBECTL =========="
+          Write-Host "========== CONFIGURE KUBECTL PATH =========="
 
-          az aks install-cli
+          $kubectlFolder = "$env:USERPROFILE\.azure-kubectl"
+          $toolsFolder = "C:\Tools"
 
-          if ($LASTEXITCODE -ne 0) {
-              throw "Kubectl installation failed."
+          if (Test-Path $kubectlFolder) {
+              $env:PATH = "$kubectlFolder;$env:PATH"
           }
+
+          if (Test-Path $toolsFolder) {
+              $env:PATH = "$toolsFolder;$env:PATH"
+          }
+
+          $kubectlCommand = Get-Command kubectl.exe -ErrorAction SilentlyContinue
+          $kubeloginCommand = Get-Command kubelogin.exe -ErrorAction SilentlyContinue
+
+          if (-not $kubectlCommand) {
+              throw "kubectl.exe not found. Install kubectl on the self-hosted agent."
+          }
+
+          if (-not $kubeloginCommand) {
+              throw "kubelogin.exe not found. Install it at C:\Tools\kubelogin.exe."
+          }
+
+          Write-Host "========== CHECK KUBECTL =========="
 
           kubectl version --client
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Kubectl is not available."
+              throw "kubectl is not working."
+          }
+
+          Write-Host "========== CHECK KUBELOGIN =========="
+
+          kubelogin --version
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "kubelogin is not working."
           }
 
           Write-Host "========== CONNECT TO AKS =========="
@@ -157,10 +179,20 @@ stages:
               throw "AKS connection failed."
           }
 
+          Write-Host "========== CONFIGURE AKS AUTHENTICATION =========="
+
+          kubelogin convert-kubeconfig -l azurecli
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Kubelogin kubeconfig conversion failed."
+          }
+
+          Write-Host "========== CHECK AKS NODES =========="
+
           kubectl get nodes
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Unable to access AKS nodes."
+              throw "Unable to access AKS nodes. Check Kubernetes permissions."
           }
 
           Write-Host "========== CREATE NAMESPACE =========="
@@ -177,7 +209,13 @@ stages:
 
           Write-Host "Deploying image: $image"
 
-          $deployment = Get-Content "kubernetes/deployment.yaml" -Raw
+          $deploymentPath = "kubernetes/deployment.yaml"
+
+          if (!(Test-Path $deploymentPath)) {
+              throw "kubernetes/deployment.yaml file not found."
+          }
+
+          $deployment = Get-Content $deploymentPath -Raw
 
           $deployment = $deployment.Replace("IMAGE_PLACEHOLDER", $image)
 
@@ -186,6 +224,8 @@ stages:
           $encoding = New-Object System.Text.UTF8Encoding($false)
 
           [System.IO.File]::WriteAllText($tempFile, $deployment, $encoding)
+
+          Write-Host "========== APPLY DEPLOYMENT =========="
 
           kubectl apply -f $tempFile
 
@@ -214,11 +254,16 @@ stages:
 
           kubectl get pods -n $(namespace) -o wide
 
+          if ($LASTEXITCODE -ne 0) {
+              throw "Unable to retrieve pods."
+          }
+
           Write-Host "========== CHECK SERVICES =========="
 
           kubectl get svc -n $(namespace)
 
+          if ($LASTEXITCODE -ne 0) {
+              throw "Unable to retrieve services."
+          }
+
           Write-Host "JAI DEVOPS - APPLICATION DEPLOYED SUCCESSFULLY"
-
-
-
