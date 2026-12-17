@@ -1,0 +1,148 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JAI DEVOPS - January 2027</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    min-height: 100vh;
+    overflow: hidden;
+    font-family: Arial, sans-serif;
+    background: linear-gradient(180deg,#020617,#12345c,#60a5fa);
+    color: white;
+}
+
+.snow {
+    position: fixed;
+    top: -20px;
+    color: white;
+    pointer-events: none;
+    animation: snowfall linear infinite;
+    z-index: 1;
+}
+
+@keyframes snowfall {
+    to {
+        transform: translateY(110vh) translateX(80px);
+        opacity: 0.2;
+    }
+}
+
+.container {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    padding: 20px;
+    position: relative;
+    z-index: 2;
+}
+
+.month {
+    font-size: 26px;
+    letter-spacing: 8px;
+    color: #bfdbfe;
+    margin-bottom: 25px;
+}
+
+h1 {
+    font-size: clamp(55px,10vw,110px);
+    font-weight: 900;
+    text-shadow: 0 0 30px #60a5fa;
+}
+
+.tagline {
+    font-size: clamp(20px,4vw,35px);
+    color: #bfdbfe;
+    margin: 25px 0;
+    font-weight: bold;
+}
+
+.roles {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 15px;
+}
+
+.role {
+    padding: 17px 25px;
+    background: rgba(255,255,255,0.12);
+    border: 1px solid #bfdbfe;
+    border-radius: 12px;
+    font-weight: bold;
+    font-size: 18px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 0 15px #60a5fa;
+}
+
+.message {
+    margin-top: 40px;
+    font-size: 20px;
+}
+
+.footer {
+    margin-top: 25px;
+    letter-spacing: 3px;
+    color: #dbeafe;
+    font-size: 13px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <div class="month">❄ JANUARY 2027 ❄</div>
+
+    <h1>JAI DEVOPS!</h1>
+
+    <div class="tagline">
+        JAI DEVOPS — JAI AUTOMATION
+    </div>
+
+    <div class="roles">
+        <div class="role">AZURE DEVOPS</div>
+        <div class="role">DEVSECOPS</div>
+        <div class="role">ARCHITECT</div>
+        <div class="role">SRE</div>
+        <div class="role">SME</div>
+    </div>
+
+    <div class="message">
+        BUILD • AUTOMATE • SECURE • DEPLOY • SCALE
+    </div>
+
+    <div class="footer">
+        POWERED BY AZURE KUBERNETES SERVICE
+    </div>
+
+</div>
+
+<script>
+for (let i = 0; i < 120; i++) {
+    let snow = document.createElement("div");
+    snow.className = "snow";
+    snow.innerHTML = "❄";
+    snow.style.left = Math.random() * 100 + "vw";
+    snow.style.fontSize = (Math.random() * 15 + 8) + "px";
+    snow.style.animationDuration = (Math.random() * 8 + 5) + "s";
+    snow.style.animationDelay = Math.random() * 8 + "s";
+    document.body.appendChild(snow);
+}
+</script>
+
+</body>
+</html>

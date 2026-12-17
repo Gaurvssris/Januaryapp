@@ -1,0 +1,18 @@
+
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: january-2027-snowfall-service
+  namespace: january-2027
+
+spec:
+  type: LoadBalancer
+
+  selector:
+    app: january-2027-snowfall
+
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 80
