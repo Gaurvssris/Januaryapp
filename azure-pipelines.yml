@@ -1,6 +1,7 @@
 
 
 
+
 trigger:
   branches:
     include:
@@ -11,15 +12,13 @@ pool:
 
 variables:
   azureSubscription: 'LZ'
-
   acrName: 'gssDevACR'
   acrLoginServer: 'gssdevacr.azurecr.io'
-
   imageRepository: 'january-2027-snowfall'
   imageTag: '$(Build.BuildId)'
-
   resourceGroup: 'Dev-Rg'
   aksName: 'gssDevAKS'
+  namespace: 'january-2027'
 
 stages:
 
@@ -49,45 +48,55 @@ stages:
 
           $ErrorActionPreference = 'Stop'
 
-          Write-Host "Checking Docker"
+          Write-Host "========== DOCKER ENGINE CHECK =========="
 
           docker version
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Docker is not running"
+              throw "Docker Engine is not running. Start Docker Desktop and select Linux containers mode."
           }
 
-          Write-Host "Login to Azure ACR"
+          docker info
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Docker Engine is not responding."
+          }
+
+          Write-Host "========== AZURE ACR LOGIN =========="
 
           az acr login --name $(acrName)
 
           if ($LASTEXITCODE -ne 0) {
-              throw "ACR login failed"
+              throw "ACR login failed. Check service connection permissions."
           }
 
-          Write-Host "Building Docker Image"
+          Write-Host "========== BUILD DOCKER IMAGE =========="
 
-          docker build -t $(acrLoginServer)/$(imageRepository):$(imageTag) .
+          $image = "$(acrLoginServer)/$(imageRepository):$(imageTag)"
+
+          docker build -t $image .
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Docker build failed"
+              throw "Docker image build failed."
           }
 
-          Write-Host "Pushing Image to ACR"
+          Write-Host "========== PUSH IMAGE TO ACR =========="
 
-          docker push $(acrLoginServer)/$(imageRepository):$(imageTag)
+          docker push $image
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Docker push failed"
+              throw "Docker image push failed."
           }
 
-          Write-Host "Image pushed successfully"
+          Write-Host "========== VERIFY ACR IMAGE =========="
 
           az acr repository show-tags --name $(acrName) --repository $(imageRepository) --output table
 
           if ($LASTEXITCODE -ne 0) {
-              throw "ACR image verification failed"
+              throw "ACR image verification failed."
           }
+
+          Write-Host "BUILD AND PUSH COMPLETED SUCCESSFULLY"
 
 
 # =====================================
@@ -118,76 +127,98 @@ stages:
 
           $ErrorActionPreference = 'Stop'
 
-          Write-Host "Checking Azure Account"
+          Write-Host "========== AZURE ACCOUNT CHECK =========="
 
           az account show
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Azure authentication failed"
+              throw "Azure authentication failed."
           }
 
-          Write-Host "Installing kubectl"
+          Write-Host "========== INSTALL KUBECTL =========="
 
           az aks install-cli
 
           if ($LASTEXITCODE -ne 0) {
-              throw "kubectl installation failed"
+              throw "Kubectl installation failed."
           }
 
-          Write-Host "Connecting to AKS"
+          kubectl version --client
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Kubectl is not available."
+          }
+
+          Write-Host "========== CONNECT TO AKS =========="
 
           az aks get-credentials --resource-group $(resourceGroup) --name $(aksName) --overwrite-existing
 
           if ($LASTEXITCODE -ne 0) {
-              throw "AKS connection failed"
+              throw "AKS connection failed."
           }
 
-          Write-Host "Creating Namespace"
-
-          kubectl create namespace january-2027 --dry-run=client -o yaml | kubectl apply -f -
+          kubectl get nodes
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Namespace creation failed"
+              throw "Unable to access AKS nodes."
           }
 
-          Write-Host "Preparing Docker Image"
+          Write-Host "========== CREATE NAMESPACE =========="
+
+          kubectl create namespace $(namespace) --dry-run=client -o yaml | kubectl apply -f -
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Namespace creation failed."
+          }
+
+          Write-Host "========== PREPARE DEPLOYMENT IMAGE =========="
 
           $image = "$(acrLoginServer)/$(imageRepository):$(imageTag)"
+
+          Write-Host "Deploying image: $image"
 
           $deployment = Get-Content "kubernetes/deployment.yaml" -Raw
 
           $deployment = $deployment.Replace("IMAGE_PLACEHOLDER", $image)
 
-          $deployment | kubectl apply -f -
+          $tempFile = Join-Path $env:AGENT_TEMPDIRECTORY "deployment-$(Build.BuildId).yaml"
+
+          $encoding = New-Object System.Text.UTF8Encoding($false)
+
+          [System.IO.File]::WriteAllText($tempFile, $deployment, $encoding)
+
+          kubectl apply -f $tempFile
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Deployment failed"
+              throw "Kubernetes deployment failed."
           }
 
-          Write-Host "Creating LoadBalancer Service"
+          Write-Host "========== CREATE LOAD BALANCER SERVICE =========="
 
           kubectl apply -f kubernetes/service.yaml
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Service creation failed"
+              throw "Kubernetes service creation failed."
           }
 
-          Write-Host "Checking Deployment Rollout"
+          Write-Host "========== CHECK DEPLOYMENT ROLLOUT =========="
 
-          kubectl rollout status deployment/january-2027-snowfall -n january-2027 --timeout=180s
+          kubectl rollout status deployment/january-2027-snowfall -n $(namespace) --timeout=180s
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Deployment rollout failed"
+              kubectl describe pods -n $(namespace)
+              throw "Deployment rollout failed."
           }
 
-          Write-Host "Checking Pods"
+          Write-Host "========== CHECK PODS =========="
 
-          kubectl get pods -n january-2027
+          kubectl get pods -n $(namespace) -o wide
 
-          Write-Host "Checking Services"
+          Write-Host "========== CHECK SERVICES =========="
 
-          kubectl get svc -n january-2027
+          kubectl get svc -n $(namespace)
 
           Write-Host "JAI DEVOPS - APPLICATION DEPLOYED SUCCESSFULLY"
+
 
 
