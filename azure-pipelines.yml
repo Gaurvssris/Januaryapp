@@ -212,7 +212,7 @@ stages:
 
           Write-Host "========== CHECK ROLLOUT =========="
 
-          & $kubectlPath rollout status deployment/january-2027 -n $(K8S_NAMESPACE) --timeout=180s
+          & $kubectlPath rollout status deployment/january-2027-snowfall -n $(K8S_NAMESPACE) --timeout=180s
 
           if ($LASTEXITCODE -ne 0) {
               throw "Rollout failed"
