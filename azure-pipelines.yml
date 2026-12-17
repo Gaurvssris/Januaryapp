@@ -1,5 +1,4 @@
 
-
 trigger:
   - main
 
@@ -18,7 +17,7 @@ variables:
 stages:
 
 # ==========================================
-# STAGE 1: BUILD AND PUSH IMAGE TO ACR
+# STAGE 1 - BUILD AND PUSH IMAGE TO ACR
 # ==========================================
 
 - stage: Build
@@ -26,28 +25,46 @@ stages:
 
   jobs:
   - job: BuildAndPush
-    displayName: 'Docker Build and Push'
+    displayName: 'Build Docker Image'
 
     steps:
-
     - checkout: self
 
     - task: AzureCLI@2
       displayName: 'Build and Push Image to ACR'
       inputs:
         azureSubscription: 'LZ'
-        scriptType: 'pscore'
+        scriptType: 'ps'
         scriptLocation: 'inlineScript'
         inlineScript: |
+
           $ErrorActionPreference = "Stop"
 
-          Write-Host "========== AZURE ACCOUNT =========="
+          Write-Host "========== AZURE ACCOUNT CHECK =========="
+
           az account show
 
+          if ($LASTEXITCODE -ne 0) {
+              throw "Azure login failed"
+          }
+
+          Write-Host "========== DOCKER CHECK =========="
+
+          docker version
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Docker is not running"
+          }
+
           Write-Host "========== ACR LOGIN =========="
+
           az acr login --name $(ACR_NAME)
 
-          Write-Host "========== BUILD DOCKER IMAGE =========="
+          if ($LASTEXITCODE -ne 0) {
+              throw "ACR login failed"
+          }
+
+          Write-Host "========== BUILD IMAGE =========="
 
           $image = "$(ACR_LOGIN_SERVER)/$(IMAGE_NAME):$(IMAGE_TAG)"
 
@@ -57,7 +74,7 @@ stages:
               throw "Docker build failed"
           }
 
-          Write-Host "========== PUSH IMAGE TO ACR =========="
+          Write-Host "========== PUSH IMAGE =========="
 
           docker push $image
 
@@ -65,10 +82,12 @@ stages:
               throw "Docker push failed"
           }
 
-          Write-Host "Successfully pushed: $image"
+          Write-Host "========== IMAGE PUSH SUCCESS =========="
+
+          docker images $image
 
 # ==========================================
-# STAGE 2: DEPLOY APPLICATION ON AKS
+# STAGE 2 - DEPLOY APPLICATION ON AKS
 # ==========================================
 
 - stage: Deploy
@@ -80,14 +99,13 @@ stages:
     displayName: 'Deploy to Kubernetes'
 
     steps:
-
     - checkout: self
 
     - task: AzureCLI@2
       displayName: 'Deploy Application on AKS'
       inputs:
         azureSubscription: 'LZ'
-        scriptType: 'pscore'
+        scriptType: 'ps'
         scriptLocation: 'inlineScript'
 
         inlineScript: |
@@ -98,41 +116,52 @@ stages:
 
           az account show
 
-          Write-Host "========== CONFIGURE KUBECTL PATH =========="
+          if ($LASTEXITCODE -ne 0) {
+              throw "Azure login failed"
+          }
 
-          $kubectlPath = "C:\Tools\kubectl.exe"
-          $kubeloginPath = "C:\Tools\kubelogin.exe"
+          Write-Host "========== CONFIGURE KUBECTL AND KUBELOGIN =========="
 
-          # Install CLI tools if required
-          if (!(Test-Path -LiteralPath $kubectlPath) -or
-              !(Test-Path -LiteralPath $kubeloginPath)) {
+          $toolDir = "C:\Tools"
 
-              Write-Host "Installing kubectl and kubelogin..."
+          $kubectlPath = "$toolDir\kubectl.exe"
+          $kubeloginPath = "$toolDir\kubelogin.exe"
 
-              $toolDir = "$(Agent.TempDirectory)"
+          if (!(Test-Path -LiteralPath $kubeloginPath)) {
+              throw "kubelogin.exe not found in C:\Tools"
+          }
+
+          if (!(Test-Path -LiteralPath $kubectlPath)) {
+
+              Write-Host "Installing kubectl..."
 
               New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
 
               az aks install-cli `
-                --install-location "$toolDir\kubectl.exe" `
-                --kubelogin-install-location "$toolDir\kubelogin.exe"
+                --install-location $kubectlPath `
+                --kubelogin-install-location $kubeloginPath
 
               if ($LASTEXITCODE -ne 0) {
-                  throw "AKS CLI installation failed"
+                  throw "kubectl installation failed"
               }
-
-              $kubectlPath = "$toolDir\kubectl.exe"
-              $kubeloginPath = "$toolDir\kubelogin.exe"
           }
 
-          $env:PATH = "$(Agent.TempDirectory);C:\Tools;$env:PATH"
+          $env:PATH = "$toolDir;$env:PATH"
 
           Write-Host "========== KUBELOGIN VERSION =========="
 
           & $kubeloginPath --version
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Kubelogin execution failed"
+              throw "kubelogin execution failed"
+          }
+
+          Write-Host "========== KUBECTL VERSION =========="
+
+          & $kubectlPath version --client
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "kubectl execution failed"
           }
 
           Write-Host "========== GET AKS CREDENTIALS =========="
@@ -151,7 +180,7 @@ stages:
           & $kubeloginPath convert-kubeconfig -l azurecli
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Kubelogin conversion failed"
+              throw "Kubeconfig conversion failed"
           }
 
           Write-Host "========== CHECK AKS CONNECTION =========="
@@ -171,7 +200,7 @@ stages:
               throw "Namespace creation failed"
           }
 
-          Write-Host "========== UPDATE IMAGE IN DEPLOYMENT =========="
+          Write-Host "========== PREPARE DEPLOYMENT =========="
 
           $image = "$(ACR_LOGIN_SERVER)/$(IMAGE_NAME):$(IMAGE_TAG)"
 
@@ -215,5 +244,4 @@ stages:
 
           & $kubectlPath get svc -n $(K8S_NAMESPACE)
 
-          Write-Host "========== DEPLOYMENT SUCCESSFUL =========="
-
+          Write-Host "========== DEPLOYMENT COMPLETED =========="
