@@ -1,4 +1,5 @@
 
+
 trigger:
   branches:
     include:
@@ -21,7 +22,9 @@ variables:
 
 stages:
 
-# STAGE 1: BUILD AND PUSH IMAGE
+# =====================================
+# STAGE 1 - BUILD AND PUSH TO ACR
+# =====================================
 
 - stage: Build
   displayName: Build and Push Docker Image
@@ -35,33 +38,60 @@ stages:
 
     - task: AzureCLI@2
       displayName: Build and Push Image to ACR
+
       inputs:
         azureSubscription: '$(azureSubscription)'
-        scriptType: bash
+        scriptType: pscore
         scriptLocation: inlineScript
+
         inlineScript: |
 
-          echo "Logging into Azure ACR"
+          $ErrorActionPreference = 'Stop'
+
+          Write-Host "Checking Docker"
+
+          docker version
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Docker is not running"
+          }
+
+          Write-Host "Login to Azure ACR"
 
           az acr login --name $(acrName)
 
-          echo "Building Docker Image"
+          if ($LASTEXITCODE -ne 0) {
+              throw "ACR login failed"
+          }
 
-          docker build -t $(imageRepository):$(imageTag) .
+          Write-Host "Building Docker Image"
 
-          echo "Tagging Docker Image"
+          docker build -t $(acrLoginServer)/$(imageRepository):$(imageTag) .
 
-          docker tag $(imageRepository):$(imageTag) \
-            $(acrLoginServer)/$(imageRepository):$(imageTag)
+          if ($LASTEXITCODE -ne 0) {
+              throw "Docker build failed"
+          }
 
-          echo "Pushing Image to ACR"
+          Write-Host "Pushing Image to ACR"
 
           docker push $(acrLoginServer)/$(imageRepository):$(imageTag)
 
-          echo "Docker Image Successfully Pushed"
+          if ($LASTEXITCODE -ne 0) {
+              throw "Docker push failed"
+          }
+
+          Write-Host "Image pushed successfully"
+
+          az acr repository show-tags --name $(acrName) --repository $(imageRepository) --output table
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "ACR image verification failed"
+          }
 
 
-# STAGE 2: DEPLOY TO AKS
+# =====================================
+# STAGE 2 - DEPLOY TO AKS
+# =====================================
 
 - stage: Deploy
   displayName: Deploy Application to AKS
@@ -77,47 +107,85 @@ stages:
 
     - task: AzureCLI@2
       displayName: Deploy Application on AKS
+
       inputs:
         azureSubscription: '$(azureSubscription)'
-        scriptType: bash
+        scriptType: pscore
         scriptLocation: inlineScript
 
         inlineScript: |
 
-          echo "Installing kubectl"
+          $ErrorActionPreference = 'Stop'
+
+          Write-Host "Checking Azure Account"
+
+          az account show
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Azure authentication failed"
+          }
+
+          Write-Host "Installing kubectl"
 
           az aks install-cli
 
-          echo "Connecting to AKS"
+          if ($LASTEXITCODE -ne 0) {
+              throw "kubectl installation failed"
+          }
 
-          az aks get-credentials \
-            --resource-group $(resourceGroup) \
-            --name $(aksName) \
-            --overwrite-existing
+          Write-Host "Connecting to AKS"
 
-          echo "Creating Namespace"
+          az aks get-credentials --resource-group $(resourceGroup) --name $(aksName) --overwrite-existing
 
-          kubectl create namespace january-2027 \
-            --dry-run=client -o yaml | kubectl apply -f -
+          if ($LASTEXITCODE -ne 0) {
+              throw "AKS connection failed"
+          }
 
-          echo "Deploying Application"
+          Write-Host "Creating Namespace"
 
-          sed "s|IMAGE_PLACEHOLDER|$(acrLoginServer)/$(imageRepository):$(imageTag)|g" \
-            kubernetes/deployment.yaml | kubectl apply -f -
+          kubectl create namespace january-2027 --dry-run=client -o yaml | kubectl apply -f -
 
-          echo "Creating LoadBalancer Service"
+          if ($LASTEXITCODE -ne 0) {
+              throw "Namespace creation failed"
+          }
+
+          Write-Host "Preparing Docker Image"
+
+          $image = "$(acrLoginServer)/$(imageRepository):$(imageTag)"
+
+          $deployment = Get-Content "kubernetes/deployment.yaml" -Raw
+
+          $deployment = $deployment.Replace("IMAGE_PLACEHOLDER", $image)
+
+          $deployment | kubectl apply -f -
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Deployment failed"
+          }
+
+          Write-Host "Creating LoadBalancer Service"
 
           kubectl apply -f kubernetes/service.yaml
 
-          echo "Checking Rollout"
+          if ($LASTEXITCODE -ne 0) {
+              throw "Service creation failed"
+          }
 
-          kubectl rollout status deployment/january-2027-snowfall \
-            -n january-2027 --timeout=180s
+          Write-Host "Checking Deployment Rollout"
 
-          echo "Checking Pods"
+          kubectl rollout status deployment/january-2027-snowfall -n january-2027 --timeout=180s
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Deployment rollout failed"
+          }
+
+          Write-Host "Checking Pods"
 
           kubectl get pods -n january-2027
 
-          echo "Checking Services"
+          Write-Host "Checking Services"
 
           kubectl get svc -n january-2027
+
+          Write-Host "JAI DEVOPS - APPLICATION DEPLOYED SUCCESSFULLY"
+
