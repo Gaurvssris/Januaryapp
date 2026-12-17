@@ -1,4 +1,5 @@
 
+
 trigger:
   - main
 
@@ -215,3 +216,4 @@ stages:
           & $kubectlPath get svc -n $(K8S_NAMESPACE)
 
           Write-Host "========== DEPLOYMENT SUCCESSFUL =========="
+
