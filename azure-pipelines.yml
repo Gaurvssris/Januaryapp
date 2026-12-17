@@ -16,16 +16,15 @@ variables:
 
 stages:
 
-# ==========================================
-# STAGE 1 - BUILD AND PUSH IMAGE TO ACR
-# ==========================================
+# =====================================
+# BUILD AND PUSH TO ACR
+# =====================================
 
 - stage: Build
   displayName: 'Build and Push Image to ACR'
 
   jobs:
   - job: BuildAndPush
-    displayName: 'Build Docker Image'
 
     steps:
     - checkout: self
@@ -40,7 +39,7 @@ stages:
 
           $ErrorActionPreference = "Stop"
 
-          Write-Host "========== AZURE ACCOUNT CHECK =========="
+          Write-Host "========== AZURE LOGIN =========="
 
           az account show
 
@@ -82,13 +81,11 @@ stages:
               throw "Docker push failed"
           }
 
-          Write-Host "========== IMAGE PUSH SUCCESS =========="
+          Write-Host "IMAGE PUSH SUCCESSFUL: $image"
 
-          docker images $image
-
-# ==========================================
-# STAGE 2 - DEPLOY APPLICATION ON AKS
-# ==========================================
+# =====================================
+# DEPLOY TO AKS
+# =====================================
 
 - stage: Deploy
   displayName: 'Deploy Application on AKS'
@@ -96,7 +93,6 @@ stages:
 
   jobs:
   - job: DeployToAKS
-    displayName: 'Deploy to Kubernetes'
 
     steps:
     - checkout: self
@@ -107,7 +103,6 @@ stages:
         azureSubscription: 'LZ'
         scriptType: 'ps'
         scriptLocation: 'inlineScript'
-
         inlineScript: |
 
           $ErrorActionPreference = "Stop"
@@ -120,40 +115,27 @@ stages:
               throw "Azure login failed"
           }
 
-          Write-Host "========== CONFIGURE KUBECTL AND KUBELOGIN =========="
+          Write-Host "========== CHECK EXISTING TOOLS =========="
 
-          $toolDir = "C:\Tools"
+          $kubectlPath = "C:\Tools\kubectl.exe"
+          $kubeloginPath = "C:\Tools\kubelogin.exe"
 
-          $kubectlPath = "$toolDir\kubectl.exe"
-          $kubeloginPath = "$toolDir\kubelogin.exe"
-
-          if (!(Test-Path -LiteralPath $kubeloginPath)) {
-              throw "kubelogin.exe not found in C:\Tools"
+          if (!(Test-Path $kubectlPath)) {
+              throw "kubectl.exe not found"
           }
 
-          if (!(Test-Path -LiteralPath $kubectlPath)) {
-
-              Write-Host "Installing kubectl..."
-
-              New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
-
-              az aks install-cli `
-                --install-location $kubectlPath `
-                --kubelogin-install-location $kubeloginPath
-
-              if ($LASTEXITCODE -ne 0) {
-                  throw "kubectl installation failed"
-              }
+          if (!(Test-Path $kubeloginPath)) {
+              throw "kubelogin.exe not found"
           }
 
-          $env:PATH = "$toolDir;$env:PATH"
+          $env:PATH = "C:\Tools;$env:PATH"
 
           Write-Host "========== KUBELOGIN VERSION =========="
 
           & $kubeloginPath --version
 
           if ($LASTEXITCODE -ne 0) {
-              throw "kubelogin execution failed"
+              throw "kubelogin failed"
           }
 
           Write-Host "========== KUBECTL VERSION =========="
@@ -161,7 +143,7 @@ stages:
           & $kubectlPath version --client
 
           if ($LASTEXITCODE -ne 0) {
-              throw "kubectl execution failed"
+              throw "kubectl failed"
           }
 
           Write-Host "========== GET AKS CREDENTIALS =========="
@@ -183,7 +165,7 @@ stages:
               throw "Kubeconfig conversion failed"
           }
 
-          Write-Host "========== CHECK AKS CONNECTION =========="
+          Write-Host "========== CONNECT TO AKS =========="
 
           & $kubectlPath get nodes
 
@@ -194,13 +176,13 @@ stages:
           Write-Host "========== CREATE NAMESPACE =========="
 
           & $kubectlPath create namespace $(K8S_NAMESPACE) --dry-run=client -o yaml |
-              & $kubectlPath apply -f -
+            & $kubectlPath apply -f -
 
           if ($LASTEXITCODE -ne 0) {
               throw "Namespace creation failed"
           }
 
-          Write-Host "========== PREPARE DEPLOYMENT =========="
+          Write-Host "========== PREPARE IMAGE =========="
 
           $image = "$(ACR_LOGIN_SERVER)/$(IMAGE_NAME):$(IMAGE_TAG)"
 
@@ -212,15 +194,15 @@ stages:
 
           Set-Content -Path $deploymentFile -Value $deployment -Encoding utf8
 
-          Write-Host "========== APPLY DEPLOYMENT =========="
+          Write-Host "========== DEPLOY APPLICATION =========="
 
           & $kubectlPath apply -n $(K8S_NAMESPACE) -f $deploymentFile
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Deployment failed"
+              throw "Application deployment failed"
           }
 
-          Write-Host "========== APPLY SERVICE =========="
+          Write-Host "========== DEPLOY SERVICE =========="
 
           & $kubectlPath apply -n $(K8S_NAMESPACE) -f kubernetes/service.yaml
 
@@ -228,20 +210,20 @@ stages:
               throw "Service deployment failed"
           }
 
-          Write-Host "========== ROLLOUT STATUS =========="
+          Write-Host "========== CHECK ROLLOUT =========="
 
           & $kubectlPath rollout status deployment/january-2027 -n $(K8S_NAMESPACE) --timeout=180s
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Deployment rollout failed"
+              throw "Rollout failed"
           }
 
-          Write-Host "========== POD STATUS =========="
+          Write-Host "========== PODS =========="
 
           & $kubectlPath get pods -n $(K8S_NAMESPACE)
 
-          Write-Host "========== SERVICE STATUS =========="
+          Write-Host "========== SERVICE =========="
 
           & $kubectlPath get svc -n $(K8S_NAMESPACE)
 
-          Write-Host "========== DEPLOYMENT COMPLETED =========="
+          Write-Host "========== DEPLOYMENT SUCCESS =========="
