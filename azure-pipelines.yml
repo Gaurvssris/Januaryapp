@@ -1,79 +1,59 @@
+
 trigger:
-  branches:
-    include:
-      - main
+  - main
 
 pool:
   name: LZ
 
 variables:
-  azureSubscription: 'LZ'
-  acrName: 'gssDevACR'
-  acrLoginServer: 'gssdevacr.azurecr.io'
-  imageRepository: 'january-2027-snowfall'
-  imageTag: '$(Build.BuildId)'
-  resourceGroup: 'Dev-Rg'
-  aksName: 'gssDevAKS'
-  namespace: 'january-2027'
+  ACR_NAME: 'gssDevACR'
+  ACR_LOGIN_SERVER: 'gssdevacr.azurecr.io'
+  AKS_RESOURCE_GROUP: 'Dev-Rg'
+  AKS_CLUSTER_NAME: 'gssDevAKS'
+  K8S_NAMESPACE: 'january-2027'
+  IMAGE_NAME: 'january-2027-snowfall'
+  IMAGE_TAG: '$(Build.BuildId)'
 
 stages:
 
-# =====================================
-# STAGE 1 - BUILD AND PUSH TO ACR
-# =====================================
+# ==========================================
+# STAGE 1: BUILD AND PUSH IMAGE TO ACR
+# ==========================================
 
 - stage: Build
-  displayName: Build and Push Docker Image
+  displayName: 'Build and Push Image to ACR'
 
   jobs:
-  - job: BuildImage
-    displayName: Build Docker Image
+  - job: BuildAndPush
+    displayName: 'Docker Build and Push'
 
     steps:
+
     - checkout: self
 
     - task: AzureCLI@2
-      displayName: Build and Push Image to ACR
-
+      displayName: 'Build and Push Image to ACR'
       inputs:
-        azureSubscription: '$(azureSubscription)'
-        scriptType: ps
-        scriptLocation: inlineScript
-
+        azureSubscription: 'LZ'
+        scriptType: 'pscore'
+        scriptLocation: 'inlineScript'
         inlineScript: |
+          $ErrorActionPreference = "Stop"
 
-          $ErrorActionPreference = 'Stop'
+          Write-Host "========== AZURE ACCOUNT =========="
+          az account show
 
-          Write-Host "========== DOCKER ENGINE CHECK =========="
-
-          docker version
-
-          if ($LASTEXITCODE -ne 0) {
-              throw "Docker Engine is not running."
-          }
-
-          docker info
-
-          if ($LASTEXITCODE -ne 0) {
-              throw "Docker Engine is not responding."
-          }
-
-          Write-Host "========== AZURE ACR LOGIN =========="
-
-          az acr login --name $(acrName)
-
-          if ($LASTEXITCODE -ne 0) {
-              throw "ACR login failed."
-          }
+          Write-Host "========== ACR LOGIN =========="
+          az acr login --name $(ACR_NAME)
 
           Write-Host "========== BUILD DOCKER IMAGE =========="
 
-          $image = "$(acrLoginServer)/$(imageRepository):$(imageTag)"
+          $image = "$(ACR_LOGIN_SERVER)/$(IMAGE_NAME):$(IMAGE_TAG)"
 
-          docker build -t $image .
+          docker build -t $image -f Dockerfile .
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Docker image build failed."
+              throw "Docker build failed"
           }
 
           Write-Host "========== PUSH IMAGE TO ACR =========="
@@ -81,189 +61,157 @@ stages:
           docker push $image
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Docker image push failed."
+              throw "Docker push failed"
           }
 
-          Write-Host "========== VERIFY ACR IMAGE =========="
+          Write-Host "Successfully pushed: $image"
 
-          az acr repository show-tags --name $(acrName) --repository $(imageRepository) --output table
-
-          if ($LASTEXITCODE -ne 0) {
-              throw "ACR image verification failed."
-          }
-
-          Write-Host "BUILD AND PUSH COMPLETED SUCCESSFULLY"
-
-
-# =====================================
-# STAGE 2 - DEPLOY TO AKS
-# =====================================
+# ==========================================
+# STAGE 2: DEPLOY APPLICATION ON AKS
+# ==========================================
 
 - stage: Deploy
-  displayName: Deploy Application to AKS
-
+  displayName: 'Deploy Application on AKS'
   dependsOn: Build
 
   jobs:
-  - job: DeployAKS
-    displayName: Kubernetes Deployment
+  - job: DeployToAKS
+    displayName: 'Deploy to Kubernetes'
 
     steps:
+
     - checkout: self
 
     - task: AzureCLI@2
-      displayName: Deploy Application on AKS
-
+      displayName: 'Deploy Application on AKS'
       inputs:
-        azureSubscription: '$(azureSubscription)'
-        scriptType: ps
-        scriptLocation: inlineScript
+        azureSubscription: 'LZ'
+        scriptType: 'pscore'
+        scriptLocation: 'inlineScript'
 
         inlineScript: |
 
-          $ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = "Stop"
 
           Write-Host "========== AZURE ACCOUNT CHECK =========="
 
           az account show
 
-          if ($LASTEXITCODE -ne 0) {
-              throw "Azure authentication failed."
-          }
-
           Write-Host "========== CONFIGURE KUBECTL PATH =========="
 
-          $kubectlFolder = "$env:USERPROFILE\.azure-kubectl"
-          $toolsFolder = "C:\Tools"
+          $kubectlPath = "C:\Tools\kubectl.exe"
+          $kubeloginPath = "C:\Tools\kubelogin.exe"
 
-          if (Test-Path $kubectlFolder) {
-              $env:PATH = "$kubectlFolder;$env:PATH"
+          # Install CLI tools if required
+          if (!(Test-Path -LiteralPath $kubectlPath) -or
+              !(Test-Path -LiteralPath $kubeloginPath)) {
+
+              Write-Host "Installing kubectl and kubelogin..."
+
+              $toolDir = "$(Agent.TempDirectory)"
+
+              New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
+
+              az aks install-cli `
+                --install-location "$toolDir\kubectl.exe" `
+                --kubelogin-install-location "$toolDir\kubelogin.exe"
+
+              if ($LASTEXITCODE -ne 0) {
+                  throw "AKS CLI installation failed"
+              }
+
+              $kubectlPath = "$toolDir\kubectl.exe"
+              $kubeloginPath = "$toolDir\kubelogin.exe"
           }
 
-          if (Test-Path $toolsFolder) {
-              $env:PATH = "$toolsFolder;$env:PATH"
-          }
+          $env:PATH = "$(Agent.TempDirectory);C:\Tools;$env:PATH"
 
-          $kubectlCommand = Get-Command kubectl.exe -ErrorAction SilentlyContinue
-          $kubeloginCommand = Get-Command kubelogin.exe -ErrorAction SilentlyContinue
+          Write-Host "========== KUBELOGIN VERSION =========="
 
-          if (-not $kubectlCommand) {
-              throw "kubectl.exe not found. Install kubectl on the self-hosted agent."
-          }
-
-          if (-not $kubeloginCommand) {
-              throw "kubelogin.exe not found. Install it at C:\Tools\kubelogin.exe."
-          }
-
-          Write-Host "========== CHECK KUBECTL =========="
-
-          kubectl version --client
+          & $kubeloginPath --version
 
           if ($LASTEXITCODE -ne 0) {
-              throw "kubectl is not working."
+              throw "Kubelogin execution failed"
           }
 
-          Write-Host "========== CHECK KUBELOGIN =========="
+          Write-Host "========== GET AKS CREDENTIALS =========="
 
-          kubelogin --version
+          az aks get-credentials `
+            --resource-group $(AKS_RESOURCE_GROUP) `
+            --name $(AKS_CLUSTER_NAME) `
+            --overwrite-existing
 
           if ($LASTEXITCODE -ne 0) {
-              throw "kubelogin is not working."
+              throw "AKS credentials failed"
           }
 
-          Write-Host "========== CONNECT TO AKS =========="
+          Write-Host "========== CONVERT KUBECONFIG =========="
 
-          az aks get-credentials --resource-group $(resourceGroup) --name $(aksName) --overwrite-existing
+          & $kubeloginPath convert-kubeconfig -l azurecli
 
           if ($LASTEXITCODE -ne 0) {
-              throw "AKS connection failed."
+              throw "Kubelogin conversion failed"
           }
 
-          Write-Host "========== CONFIGURE AKS AUTHENTICATION =========="
+          Write-Host "========== CHECK AKS CONNECTION =========="
 
-          kubelogin convert-kubeconfig -l azurecli
-
-          if ($LASTEXITCODE -ne 0) {
-              throw "Kubelogin kubeconfig conversion failed."
-          }
-
-          Write-Host "========== CHECK AKS NODES =========="
-
-          kubectl get nodes
+          & $kubectlPath get nodes
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Unable to access AKS nodes. Check Kubernetes permissions."
+              throw "AKS connection failed"
           }
 
           Write-Host "========== CREATE NAMESPACE =========="
 
-          kubectl create namespace $(namespace) --dry-run=client -o yaml | kubectl apply -f -
+          & $kubectlPath create namespace $(K8S_NAMESPACE) --dry-run=client -o yaml |
+              & $kubectlPath apply -f -
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Namespace creation failed."
+              throw "Namespace creation failed"
           }
 
-          Write-Host "========== PREPARE DEPLOYMENT IMAGE =========="
+          Write-Host "========== UPDATE IMAGE IN DEPLOYMENT =========="
 
-          $image = "$(acrLoginServer)/$(imageRepository):$(imageTag)"
+          $image = "$(ACR_LOGIN_SERVER)/$(IMAGE_NAME):$(IMAGE_TAG)"
 
-          Write-Host "Deploying image: $image"
+          $deployment = Get-Content "kubernetes/deployment.yaml" -Raw
 
-          $deploymentPath = "kubernetes/deployment.yaml"
+          $deployment = $deployment.Replace("__IMAGE__", $image)
 
-          if (!(Test-Path $deploymentPath)) {
-              throw "kubernetes/deployment.yaml file not found."
-          }
+          $deploymentFile = "$(Agent.TempDirectory)\deployment.yaml"
 
-          $deployment = Get-Content $deploymentPath -Raw
-
-          $deployment = $deployment.Replace("IMAGE_PLACEHOLDER", $image)
-
-          $tempFile = Join-Path $env:AGENT_TEMPDIRECTORY "deployment-$(Build.BuildId).yaml"
-
-          $encoding = New-Object System.Text.UTF8Encoding($false)
-
-          [System.IO.File]::WriteAllText($tempFile, $deployment, $encoding)
+          Set-Content -Path $deploymentFile -Value $deployment -Encoding utf8
 
           Write-Host "========== APPLY DEPLOYMENT =========="
 
-          kubectl apply -f $tempFile
+          & $kubectlPath apply -n $(K8S_NAMESPACE) -f $deploymentFile
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Kubernetes deployment failed."
+              throw "Deployment failed"
           }
 
-          Write-Host "========== CREATE LOAD BALANCER SERVICE =========="
+          Write-Host "========== APPLY SERVICE =========="
 
-          kubectl apply -f kubernetes/service.yaml
+          & $kubectlPath apply -n $(K8S_NAMESPACE) -f kubernetes/service.yaml
 
           if ($LASTEXITCODE -ne 0) {
-              throw "Kubernetes service creation failed."
+              throw "Service deployment failed"
           }
 
-          Write-Host "========== CHECK DEPLOYMENT ROLLOUT =========="
+          Write-Host "========== ROLLOUT STATUS =========="
 
-          kubectl rollout status deployment/january-2027-snowfall -n $(namespace) --timeout=180s
+          & $kubectlPath rollout status deployment/january-2027 -n $(K8S_NAMESPACE) --timeout=180s
 
           if ($LASTEXITCODE -ne 0) {
-              kubectl describe pods -n $(namespace)
-              throw "Deployment rollout failed."
+              throw "Deployment rollout failed"
           }
 
-          Write-Host "========== CHECK PODS =========="
+          Write-Host "========== POD STATUS =========="
 
-          kubectl get pods -n $(namespace) -o wide
+          & $kubectlPath get pods -n $(K8S_NAMESPACE)
 
-          if ($LASTEXITCODE -ne 0) {
-              throw "Unable to retrieve pods."
-          }
+          Write-Host "========== SERVICE STATUS =========="
 
-          Write-Host "========== CHECK SERVICES =========="
+          & $kubectlPath get svc -n $(K8S_NAMESPACE)
 
-          kubectl get svc -n $(namespace)
-
-          if ($LASTEXITCODE -ne 0) {
-              throw "Unable to retrieve services."
-          }
-
-          Write-Host "JAI DEVOPS - APPLICATION DEPLOYED SUCCESSFULLY"
+          Write-Host "========== DEPLOYMENT SUCCESSFUL =========="
